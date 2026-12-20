@@ -1,0 +1,17 @@
+.venv
+.uv-cache
+.pytest_cache
+.ruff_cache
+.git
+.gitignore
+.env
+.env.*
+.idea
+__pycache__
+*.py[cod]
+docs
+tests
+evals
+README.md
+AGENTS.md
+pytest-cache-files-*

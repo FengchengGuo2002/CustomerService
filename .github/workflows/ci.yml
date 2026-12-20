@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: agent
+          POSTGRES_PASSWORD: agent
+          POSTGRES_DB: customer_service_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agent -d customer_service_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://agent:agent@localhost:5432/customer_service_test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.7"
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Verify test database connectivity
+        run: |
+          uv run --frozen python - <<'PY'
+          import os
+          import psycopg
+          with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+              conn.execute("SELECT 1")
+          PY
+
+      - name: Run tests
+        run: uv run --frozen pytest -q
+
+      - name: Run replay evaluation
+        run: uv run --frozen python -m app.eval
+
+      - name: Run fake retrieval evaluation
+        run: uv run --frozen python -m app.eval.retrieval

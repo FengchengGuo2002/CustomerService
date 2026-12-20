@@ -1,0 +1,2 @@
+{"id": "a", "query": "问题", "expected_chunk_ids": ["x"], "category": "literal"}
+{"id": "a", "query": "问题", "expected_chunk_ids": ["x"], "category": "literal"}

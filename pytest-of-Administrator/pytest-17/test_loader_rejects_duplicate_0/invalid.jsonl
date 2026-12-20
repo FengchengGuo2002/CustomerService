@@ -1,0 +1,1 @@
+{"id": "a", "query": "问题", "expected_chunk_ids": ["x"], "category": "out_of_domain"}
