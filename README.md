@@ -161,6 +161,8 @@ uv run python -m app.eval.retrieval --live
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) 在 push / pull_request 时运行一套确定性门禁：启动 PostgreSQL 服务后执行全量 `pytest`、replay 评测 `python -m app.eval`、fake 检索评测 `python -m app.eval.retrieval`。CI 使用 `TEST_DATABASE_URL` 连接 CI 内的 `customer_service_test` 库；不运行 `--live`（真实模型/embedding）、容器 E2E 或 Markdown 链接检查。详见 [质量门禁设计](docs/质量门禁设计.md)。
 
+2026-12-20 首次 GitHub Actions 远端运行因 `uv run --frozen pytest -q` 控制台脚本无法导入 `app` 失败；已在 `pyproject.toml` 的 `[tool.pytest.ini_options]` 增加 `pythonpath = ["."]` 修复。修复后本地 `uv run --frozen pytest -q` → 130 passed in 3.13s，replay 60/60，fake 检索评测通过；修复后远端 CI 结果待确认。
+
 ## 运行测试
 
 ```bash
