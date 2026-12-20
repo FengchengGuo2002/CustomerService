@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 .env
 .pytest_cache/
+.idea/
+.ruff_cache/
+pytest-of-*/
+pytest-cache-files-*/
