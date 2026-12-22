@@ -43,13 +43,17 @@ def get_tools(request: Request) -> dict[str, Tool]:
 
 def get_llm_client(request: Request) -> LLMClient:
     """按配置创建模型客户端并包上观测层；缺少 API Key 时返回 503。"""
-    try:
-        client = create_llm_client()
-    except ValueError as exc:
-        # 把配置错误转换成明确的 HTTP 状态码，而不是 500 崩溃
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
     metrics = getattr(request.app.state, "metrics", None)
     if metrics is None:
         metrics = Metrics()
         request.app.state.metrics = metrics
+
+    def on_fallback(outcome: str) -> None:
+        metrics.llm_fallbacks.labels(outcome=outcome).inc()
+
+    try:
+        client = create_llm_client(on_fallback=on_fallback)
+    except ValueError as exc:
+        # 把配置错误转换成明确的 HTTP 状态码，而不是 500 崩溃
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return InstrumentedLLM(client, metrics)

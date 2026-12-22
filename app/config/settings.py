@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 30.0  # 调用模型的超时时间（秒）
     llm_max_retries: int = Field(default=1, ge=0, le=5)  # 模型临时错误最多重试次数
     llm_retry_backoff_seconds: float = Field(default=0.5, ge=0)  # 首次重试等待秒数，之后指数退避
+    llm_fallback_model: str = ""  # 备用模型名；为空表示不启用备用模型
+    llm_fallback_base_url: str = ""  # 备用接口地址；为空时复用 llm_base_url
+    llm_fallback_api_key: str = ""  # 备用 API Key；为空时复用 llm_api_key
 
     # ---- API 访问控制 ----
     api_auth_token: str = ""  # 为空时不鉴权（仅本地开发）；设置后 /api/chat 与 /metrics 需 Bearer Token

@@ -48,6 +48,12 @@ class Metrics:
             ["kind"],
             registry=self.registry,
         )
+        self.llm_fallbacks = Counter(
+            "agent_llm_fallback_total",
+            "主模型失败后切换到备用模型的次数",
+            ["outcome"],
+            registry=self.registry,
+        )
         self.audit_events = Counter(
             "agent_audit_events_total",
             "审计事件总数",
