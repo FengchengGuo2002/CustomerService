@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.agent.audit import InMemoryAuditSink
 from app.agent.loop import HANDOFF_FALLBACK
-from app.agent.store import InMemoryConversationStore
+from app.agent.store import ConversationConflictError, InMemoryConversationStore
 from app.api.deps import (
     get_audit_sink,
     get_conversation_store,
@@ -235,5 +235,28 @@ def test_chat_api_keyword_handoff_short_circuits() -> None:
             "request_received",
             "handoff_short_circuit",
         ]
+    finally:
+        app.dependency_overrides.clear()
+
+
+class _ConflictingStore(InMemoryConversationStore):
+    """模拟读取后会话已被其他请求更新，保存时抛出并发冲突。"""
+
+    async def save(self, state) -> None:  # type: ignore[override]
+        raise ConversationConflictError(state.conversation_id)
+
+
+def test_chat_api_returns_409_on_conversation_conflict() -> None:
+    store = _ConflictingStore()
+    audit = InMemoryAuditSink()
+    llm = FakeLLM([LLMResponse(content="不应被保存")])
+    app.dependency_overrides[get_llm_client] = lambda: llm
+    app.dependency_overrides[get_conversation_store] = lambda: store
+    app.dependency_overrides[get_audit_sink] = lambda: audit
+    try:
+        client = TestClient(app)
+        response = client.post("/api/chat", json={"message": "你好"})
+        assert response.status_code == 409
+        assert response.json() == {"detail": "会话已被其他请求更新，请重试"}
     finally:
         app.dependency_overrides.clear()

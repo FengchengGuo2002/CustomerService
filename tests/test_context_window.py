@@ -2,6 +2,8 @@
 
 import logging
 
+import pytest
+
 from app.agent.audit import InMemoryAuditSink
 from app.agent.context import (
     CONTEXT_MAX_CHARS_DEFAULT,
@@ -12,7 +14,7 @@ from app.agent.context import (
 from app.agent.loop import run_agent
 from app.agent.service import ConversationService
 from app.agent.state import ConversationState
-from app.agent.store import InMemoryConversationStore
+from app.agent.store import ConversationConflictError, InMemoryConversationStore
 from app.llm.base import LLMResponse, Message, ToolCall
 from tests.fakes import FakeLLM
 
@@ -231,10 +233,8 @@ async def test_run_agent_uses_trimmed_context_and_keeps_full_state(
 async def test_service_passes_context_budget_and_saves_full_history() -> None:
     store = InMemoryConversationStore()
     audit = InMemoryAuditSink()
-    state = ConversationState(
-        conversation_id="c-service",
-        messages=[Message(role="system", content="系统提示"), *_turn(1), *_turn(2)],
-    )
+    state = await store.get_or_create("c-service")
+    state.messages = [Message(role="system", content="系统提示"), *_turn(1), *_turn(2)]
     await store.save(state)
     llm = FakeLLM([LLMResponse(content="收到")])
     service = ConversationService(
@@ -260,3 +260,35 @@ async def test_service_passes_context_budget_and_saves_full_history() -> None:
     saved = await store.get_or_create("c-service")
     assert len(saved.messages) == 7
     assert saved.messages[-1].content == result.reply == "收到"
+
+
+async def test_in_memory_store_optimistic_version_and_stale_conflict() -> None:
+    store = InMemoryConversationStore()
+    first = await store.get_or_create("c-optimistic")
+    stale = await store.get_or_create("c-optimistic")
+    assert first.version == 0
+    assert stale.version == 0
+
+    first.messages.append(_user("第一次修改"))
+    await store.save(first)
+    assert first.version == 1
+
+    # 基于旧版本的后到保存必须失败，不能覆盖先到者的消息
+    stale.messages.append(_user("第二次修改"))
+    with pytest.raises(ConversationConflictError):
+        await store.save(stale)
+
+    current = await store.get_or_create("c-optimistic")
+    assert current.version == 1
+    assert len(current.messages) == 2
+    assert current.messages[0].role == "system"
+    assert current.messages[1].content == "第一次修改"
+
+
+async def test_in_memory_store_returns_independent_copies() -> None:
+    store = InMemoryConversationStore()
+    state = await store.get_or_create("c-copy")
+    state.messages.append(_user("本地未保存修改"))
+    loaded = await store.get_or_create("c-copy")
+    assert len(loaded.messages) == 1
+    assert loaded.messages[0].role == "system"

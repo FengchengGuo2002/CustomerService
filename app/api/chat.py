@@ -1,12 +1,12 @@
 """对话接口：只负责 HTTP 协议与依赖装配，业务规则在 app.agent.service。"""
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.agent.audit import AuditSink
 from app.agent.memory import MemoryStore
 from app.agent.service import ConversationService
-from app.agent.store import ConversationStore
+from app.agent.store import ConversationConflictError, ConversationStore
 from app.api.auth import get_app_settings, protect_chat
 from app.api.deps import (
     get_audit_sink,
@@ -65,11 +65,17 @@ async def chat(
         context_memory_max_facts=settings.context_memory_max_facts,
         context_memory_max_value_chars=settings.context_memory_max_value_chars,
     )
-    result = await service.handle_message(
-        llm=llm,
-        user_message=request.message,
-        conversation_id=request.conversation_id,
-    )
+    try:
+        result = await service.handle_message(
+            llm=llm,
+            user_message=request.message,
+            conversation_id=request.conversation_id,
+        )
+    except ConversationConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="会话已被其他请求更新，请重试",
+        ) from exc
     return ChatResponse(
         conversation_id=result.conversation_id,
         reply=result.reply,

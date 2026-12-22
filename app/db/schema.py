@@ -17,8 +17,15 @@ SCHEMA_STATEMENTS = (
         handoff_reason TEXT,
         -- 时间字段使用带时区的时间；now() 取数据库当前时间
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        -- 乐观锁版本号；成功保存时递增，防止基于旧状态的并发覆盖
+        version BIGINT NOT NULL DEFAULT 0
     )
+    """,
+    # 已有数据库可能没有 version 列，启动时幂等补齐
+    """
+    ALTER TABLE conversations
+        ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0
     """,
     # 消息表：一行代表一条消息（system/user/assistant/tool），按 id 自动编号排序
     """

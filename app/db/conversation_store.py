@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from app.agent.prompts import SYSTEM_PROMPT
 from app.agent.state import ConversationState
+from app.agent.store import ConversationConflictError
 from app.db.database import Database
 from app.llm.base import Message, ToolCall
 
@@ -56,10 +57,10 @@ class PostgresConversationStore:
                         """,
                         (new_id, SYSTEM_PROMPT),
                     )
-                # 读取会话主表里的状态与转人工原因，用于恢复 ConversationState
+                # 读取会话主表里的状态、转人工原因与版本号，用于恢复 ConversationState
                 state_cursor = await conn.execute(
                     """
-                    SELECT status, handoff_reason FROM conversations
+                    SELECT status, handoff_reason, version FROM conversations
                     WHERE conversation_id = %s
                     """,
                     (new_id,),
@@ -91,38 +92,41 @@ class PostgresConversationStore:
             messages=messages,
             status=state_row["status"] if state_row else "active",
             handoff_reason=state_row["handoff_reason"] if state_row else None,
+            version=state_row["version"] if state_row else 0,
         )
 
     async def save(self, state: ConversationState) -> None:
-        """更新会话状态并整体替换该会话的消息历史。"""
+        """按版本号保存会话状态与消息历史；版本不匹配时抛出 ConversationConflictError。"""
         async with self._database.connection() as conn:
-            # 事务：更新会话状态、删除旧消息、插入新消息作为一个整体提交或回滚
+            # 事务：版本检查与递增、删除旧消息、插入新消息作为一个整体提交或回滚
             async with conn.transaction():
-                # SELECT ... FOR UPDATE：先锁住这个会话对应的行，
-                # 防止两个保存请求同时改同一会话而互相覆盖；事务结束锁自动释放
+                # 乐观锁：只有读取时的版本号仍与数据库一致，才允许更新并递增版本；
+                # 并发请求基于同一旧版本保存时，后到者匹配不到行，不会覆盖先到者。
                 cursor = await conn.execute(
                     """
-                    SELECT conversation_id FROM conversations
-                    WHERE conversation_id = %s
-                    FOR UPDATE
-                    """,
-                    (state.conversation_id,),
-                )
-                if await cursor.fetchone() is None:
-                    raise ValueError(f"会话不存在: {state.conversation_id}")
-                # UPDATE：修改已有行中指定的列；now() 取数据库当前时间
-                await conn.execute(
-                    """
                     UPDATE conversations
-                    SET status = %s, handoff_reason = %s, updated_at = now()
-                    WHERE conversation_id = %s
+                    SET status = %s, handoff_reason = %s,
+                        version = version + 1, updated_at = now()
+                    WHERE conversation_id = %s AND version = %s
+                    RETURNING version
                     """,
                     (
                         state.status,
                         state.handoff_reason,
                         state.conversation_id,
+                        state.version,
                     ),
                 )
+                row = await cursor.fetchone()
+                if row is None:
+                    exists_cursor = await conn.execute(
+                        "SELECT 1 FROM conversations WHERE conversation_id = %s",
+                        (state.conversation_id,),
+                    )
+                    if await exists_cursor.fetchone() is None:
+                        raise ValueError(f"会话不存在: {state.conversation_id}")
+                    raise ConversationConflictError(state.conversation_id)
+                new_version = row["version"]
                 # DELETE：按会话删除旧消息；随后再插入当前全部消息，相当于整体替换
                 await conn.execute(
                     "DELETE FROM messages WHERE conversation_id = %s",
@@ -147,6 +151,7 @@ class PostgresConversationStore:
                             message.name,
                         ),
                     )
+        state.version = new_version
 
 
 def _decode_tool_calls(value: object) -> list[ToolCall]:

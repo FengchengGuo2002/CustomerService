@@ -14,8 +14,8 @@ from app.agent.memory import (
     summarize_memory,
 )
 from app.agent.service import ConversationService
-from app.agent.store import InMemoryConversationStore
-from app.llm.base import LLMResponse, Message
+from app.agent.store import ConversationConflictError, InMemoryConversationStore
+from app.llm.base import LLMResponse, Message, ToolSpec
 from tests.fakes import FakeLLM
 
 
@@ -307,3 +307,63 @@ async def test_in_memory_memory_store_returns_deep_copy() -> None:
     loaded_again = await store.get("conv-copy")
     assert loaded_again is not None
     assert [fact.key for fact in loaded_again.facts] == ["订单"]
+
+
+class _ConflictTriggeringLLM(FakeLLM):
+    """在模型调用期间模拟另一个请求先保存，使本轮保存命中旧版本号。"""
+
+    def __init__(self, store: InMemoryConversationStore, conversation_id: str) -> None:
+        super().__init__([LLMResponse(content="回复")])
+        self._store = store
+        self._conversation_id = conversation_id
+
+    async def complete(
+        self, messages: list[Message], tools: list[ToolSpec]
+    ) -> LLMResponse:
+        rival = await self._store.get_or_create(self._conversation_id)
+        rival.messages.append(Message(role="user", content="并发请求"))
+        await self._store.save(rival)
+        return await super().complete(messages, tools)
+
+
+async def test_conversation_conflict_does_not_update_memory() -> None:
+    store = InMemoryConversationStore()
+    conversation_id = "conv-conflict"
+    state = await store.get_or_create(conversation_id)
+    state.messages = [
+        Message(role="system", content="系统提示"),
+        *_turn(1),
+        *_turn(2),
+        *_turn(3),
+    ]
+    await store.save(state)
+
+    memory_store = InMemoryMemoryStore()
+    original = ConversationMemory(
+        conversation_id=conversation_id,
+        summary="旧记忆",
+        facts=[MemoryFact(key="订单", value="1001")],
+    )
+    await memory_store.save(original)
+
+    service = ConversationService(
+        store=store,
+        audit=InMemoryAuditSink(),
+        tools={},
+        memory_store=memory_store,
+        context_max_messages=3,
+        context_max_chars=100000,
+    )
+    llm = _ConflictTriggeringLLM(store, conversation_id)
+
+    with pytest.raises(ConversationConflictError):
+        await service.handle_message(
+            llm=llm, user_message="新问题", conversation_id=conversation_id
+        )
+
+    # 冲突请求在保存消息阶段就失败，不会进入摘要更新，也不会覆盖他人消息
+    memory = await memory_store.get(conversation_id)
+    assert memory == original
+    saved = await store.get_or_create(conversation_id)
+    assert saved.version == 2
+    assert saved.messages[-1].content == "并发请求"

@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.agent.memory import ConversationMemory, MemoryFact
 from app.agent.state import ConversationState
+from app.agent.store import ConversationConflictError
 from app.config.settings import Settings, get_settings
 from app.db.audit import PostgresAuditSink
 from app.db.audit_stats import count_handoff_conversations
@@ -98,6 +99,30 @@ async def test_postgres_store_roundtrip_and_reload(database: Database) -> None:
     assert loaded.messages[2].tool_calls[0].arguments == {"order_id": "1001"}
     assert loaded.messages[3].tool_call_id == "call_1"
     assert loaded.messages[4].content == "您的订单 1001 已发货。"
+    assert loaded.version == 1
+
+
+async def test_postgres_rejects_stale_conversation_save(database: Database) -> None:
+    """两个请求基于同一旧版本保存时，后到者冲突且不覆盖先到者的数据。"""
+    store = PostgresConversationStore(database)
+    first = await store.get_or_create("conv-optimistic")
+    stale = await store.get_or_create("conv-optimistic")
+    assert first.version == 0
+    assert stale.version == 0
+
+    first.messages.append(Message(role="user", content="第一次修改"))
+    await store.save(first)
+    assert first.version == 1
+
+    stale.messages.append(Message(role="user", content="第二次修改"))
+    with pytest.raises(ConversationConflictError):
+        await store.save(stale)
+
+    loaded = await store.get_or_create("conv-optimistic")
+    assert loaded.version == 1
+    contents = [message.content for message in loaded.messages]
+    assert len(contents) == 2
+    assert contents[-1] == "第一次修改"
 
 
 async def test_postgres_memory_store_roundtrip_and_upsert(database: Database) -> None:
