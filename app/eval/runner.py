@@ -1,6 +1,8 @@
 """评测执行器：用会话服务回放用例，检查回复、工具、事件与调用次数。"""
 
+import json
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import Literal
 
 from app.agent.audit import InMemoryAuditSink
@@ -14,7 +16,9 @@ from app.eval.models import (
     EvalMode,
     EvalReport,
 )
+from app.eval.retrieval import DEFAULT_KNOWLEDGE_DIR
 from app.llm.base import LLMClient, LLMResponse, Message, ToolSpec
+from app.rag.retriever import load_knowledge_chunks
 from app.tools.registry import DEFAULT_TOOLS
 
 DEFAULT_MAX_INPUT_CHARS = 4000
@@ -70,6 +74,8 @@ async def run_case(
     handoffs: list[bool] = []
     failures: list[str] = []
     conversation_id: str | None = None
+    retrieved_sources: list[str] = []
+    seen_message_count = 0
 
     for turn in case.turns:
         try:
@@ -84,6 +90,11 @@ async def run_case(
         conversation_id = result.conversation_id
         replies.append(result.reply)
         handoffs.append(result.handoff)
+        state = await store.get_or_create(conversation_id)
+        retrieved_sources = _extract_retrieved_sources(
+            state.messages[seen_message_count:]
+        )
+        seen_message_count = len(state.messages)
 
     events = [event.event_type for event in audit.events]
     tools = [
@@ -109,6 +120,14 @@ async def run_case(
             llm_calls=counting_llm.call_count,
         )
     )
+    if expect.require_citation:
+        failures.extend(
+            _check_citation(
+                final_reply=final_reply,
+                retrieved_sources=retrieved_sources,
+                known_terms=_known_citation_terms(),
+            )
+        )
 
     return CaseResult(
         case_id=case.id,
@@ -120,7 +139,73 @@ async def run_case(
         llm_calls=counting_llm.call_count,
         tools=tools,
         events=events,
+        retrieved_sources=retrieved_sources,
     )
+
+
+def _extract_retrieved_sources(messages: Sequence[Message]) -> list[str]:
+    """提取本轮 search_knowledge 工具结果实际返回的 source/title。"""
+    tool_names: dict[str, str] = {}
+    sources: list[str] = []
+    for message in messages:
+        if message.role == "assistant" and message.tool_calls:
+            for call in message.tool_calls:
+                tool_names[call.id] = call.name
+        if message.role != "tool" or not message.tool_call_id:
+            continue
+        if tool_names.get(message.tool_call_id) != "search_knowledge":
+            continue
+        try:
+            payload = json.loads(message.content)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list):
+            continue
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            for key in ("source", "title"):
+                value = item.get(key)
+                if isinstance(value, str) and value and value not in sources:
+                    sources.append(value)
+    return sources
+
+
+@lru_cache(maxsize=1)
+def _known_citation_terms() -> frozenset[str]:
+    """返回知识库中已知的文档来源与标题，用于识别引用了未返回来源。"""
+    try:
+        chunks = load_knowledge_chunks(DEFAULT_KNOWLEDGE_DIR)
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(
+        term for chunk in chunks for term in (chunk.source, chunk.title) if term
+    )
+
+
+def _check_citation(
+    *,
+    final_reply: str,
+    retrieved_sources: list[str],
+    known_terms: frozenset[str],
+) -> list[str]:
+    """检查最终回复必须引用本轮检索返回的来源，且不能引用未返回的知识来源。"""
+    failures: list[str] = []
+    if not retrieved_sources:
+        return ["引用校验失败: 本轮没有可引用的知识检索结果"]
+    if not any(source in final_reply for source in retrieved_sources):
+        failures.append("引用校验失败: 回复未引用本轮检索返回的来源")
+    unreturned = sorted(
+        term
+        for term in known_terms
+        if term not in retrieved_sources and term in final_reply
+    )
+    if unreturned:
+        failures.append(
+            "引用校验失败: 回复引用了未返回的来源: " + "、".join(unreturned)
+        )
+    return failures
 
 
 def _check_expectations(

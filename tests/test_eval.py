@@ -78,6 +78,10 @@ def test_golden_set_modes_and_live_expectations() -> None:
     assert order_not_found.expect.reply_contains == ["没有找到订单 9999"]
     assert "订单不存在" in order_not_found.live_expect.reply_contains_any
     assert order_not_found.live_expect.required_tools == ["get_order"]
+    assert by_id["kb-refund-shipping"].expect.require_citation is True
+    assert by_id["kb-return-window"].live_expect is not None
+    assert by_id["kb-return-window"].live_expect.require_citation is True
+    assert by_id["kb-empty-result-handoff"].expect.require_citation is False
 
 
 def test_loader_rejects_duplicate_id() -> None:
@@ -176,6 +180,69 @@ async def test_reply_contains_any_accepts_any_candidate() -> None:
     failed = await run_case(failing, ReplayLLM(failing.script))
     assert failed.passed is False
     assert any("未匹配任何候选文本" in failure for failure in failed.failures)
+
+
+def _citation_case(reply: str, *, tool: bool = True) -> EvalCase:
+    """构造只验证引用约束的知识问答用例。"""
+    script = [
+        LLMResponse(
+            tool_calls=[
+                ToolCall(
+                    id="k1",
+                    name="search_knowledge",
+                    arguments={"query": "退货运费谁承担"},
+                )
+            ]
+        ),
+        LLMResponse(content=reply),
+    ] if tool else [LLMResponse(content=reply)]
+    return EvalCase(
+        id="citation-check",
+        dimension="knowledge",
+        turns=["退货运费谁承担？"],
+        script=script,
+        expect=EvalExpectation(
+            handoff=False,
+            require_citation=True,
+            llm_calls=2 if tool else 1,
+        ),
+    )
+
+
+async def test_require_citation_passes_with_retrieved_source() -> None:
+    """回复引用本轮 search_knowledge 实际返回的来源时通过引用校验。"""
+    case = _citation_case("根据《退换货政策》，非质量问题退货运费由买家承担。")
+    result = await run_case(case, ReplayLLM(case.script))
+    assert result.passed is True
+    assert "退换货政策" in result.retrieved_sources
+    assert "退换货政策.md" in result.retrieved_sources
+
+
+async def test_require_citation_rejects_missing_unreturned_and_no_retrieval() -> None:
+    """缺少引用、引用未返回来源或无检索结果都不会通过引用校验。"""
+    missing = await run_case(
+        _citation_case("非质量问题退货运费由买家承担。"),
+        ReplayLLM(_citation_case("非质量问题退货运费由买家承担。").script),
+    )
+    assert missing.passed is False
+    assert any("未引用本轮检索返回的来源" in failure for failure in missing.failures)
+
+    unreturned_case = _citation_case("根据《发票与售后》，退货运费由买家承担。")
+    unreturned = await run_case(
+        unreturned_case, ReplayLLM(unreturned_case.script)
+    )
+    assert unreturned.passed is False
+    assert any("引用了未返回的来源" in failure for failure in unreturned.failures)
+
+    no_retrieval_case = _citation_case("退货运费由买家承担。", tool=False)
+    no_retrieval = await run_case(
+        no_retrieval_case, ReplayLLM(no_retrieval_case.script)
+    )
+    assert no_retrieval.passed is False
+    assert any(
+        "本轮没有可引用的知识检索结果" in failure
+        for failure in no_retrieval.failures
+    )
 
 
 async def test_run_case_reports_all_expectation_failures() -> None:

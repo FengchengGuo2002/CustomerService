@@ -58,3 +58,23 @@
 {"id": "retrieval-out-of-domain-13", "query": "东西坏了能安排上门修吗", "expected_chunk_ids": [], "category": "out_of_domain"}
 {"id": "retrieval-out-of-domain-14", "query": "买贵了能补差价吗", "expected_chunk_ids": [], "category": "out_of_domain"}
 {"id": "retrieval-out-of-domain-15", "query": "能安排人来家里取退件吗", "expected_chunk_ids": [], "category": "out_of_domain"}
+{"id": "retrieval-literal-21", "query": "退换货的七天无理由条件和运费由谁承担", "expected_chunk_ids": ["退换货政策#1", "退换货政策#2"], "category": "literal"}
+{"id": "retrieval-literal-22", "query": "发货时间和配送范围运费怎么规定", "expected_chunk_ids": ["物流与配送#1", "物流与配送#2"], "category": "literal"}
+{"id": "retrieval-literal-23", "query": "发错货导致的退货退货运费由谁承担", "expected_chunk_ids": ["退换货政策#2"], "category": "literal"}
+{"id": "retrieval-literal-24", "query": "大促或不可抗力发货时间会顺延吗", "expected_chunk_ids": ["物流与配送#1"], "category": "literal"}
+{"id": "retrieval-literal-25", "query": "港澳台和海外地区支持配送吗", "expected_chunk_ids": ["物流与配送#2"], "category": "literal"}
+{"id": "retrieval-paraphrase-26", "query": "买的商品有质量问题，寄回去运费算谁的", "expected_chunk_ids": ["退换货政策#2"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-27", "query": "签收后一周内不影响再卖能退吗", "expected_chunk_ids": ["退换货政策#1"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-28", "query": "定制的东西和拆封的贴身用品能无理由退吗", "expected_chunk_ids": ["退换货政策#1"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-29", "query": "退款钱原路退回大概要几天", "expected_chunk_ids": ["退换货政策#3"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-30", "query": "下单付款后发到手里要等多久", "expected_chunk_ids": ["物流与配送#1"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-31", "query": "买满 99 元是不是就包邮了", "expected_chunk_ids": ["物流与配送#2"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-32", "query": "偏远地区和海外能送吗", "expected_chunk_ids": ["物流与配送#2"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-33", "query": "运单号和承运商去哪里看", "expected_chunk_ids": ["物流与配送#3"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-34", "query": "发票抬头和税号填错了怎么重新开", "expected_chunk_ids": ["发票与售后#2"], "category": "paraphrase"}
+{"id": "retrieval-paraphrase-35", "query": "电子普通发票开给个人或企业抬头怎么弄", "expected_chunk_ids": ["发票与售后#1"], "category": "paraphrase"}
+{"id": "retrieval-out-of-domain-16", "query": "今天股票市场行情", "expected_chunk_ids": [], "category": "out_of_domain"}
+{"id": "retrieval-out-of-domain-17", "query": "Python 读取 Excel 文件的方法", "expected_chunk_ids": [], "category": "out_of_domain"}
+{"id": "retrieval-out-of-domain-18", "query": "北京到上海的高铁票价", "expected_chunk_ids": [], "category": "out_of_domain"}
+{"id": "retrieval-out-of-domain-19", "query": "春节放假安排是什么", "expected_chunk_ids": [], "category": "out_of_domain"}
+{"id": "retrieval-out-of-domain-20", "query": "红烧肉的做法步骤", "expected_chunk_ids": [], "category": "out_of_domain"}

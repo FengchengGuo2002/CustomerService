@@ -10,9 +10,16 @@ import pytest
 from app.config.settings import Settings
 from app.db.database import Database
 from app.db.knowledge_store import PostgresKnowledgeStore
+from app.eval.retrieval import (
+    DEFAULT_CASES_PATH,
+    DEFAULT_KNOWLEDGE_DIR,
+    evaluate_retrieval,
+    load_retrieval_cases,
+)
 from app.knowledge.__main__ import run_cli
 from app.knowledge.errors import KnowledgeImportError
 from app.knowledge.importer import KnowledgeImporter
+from app.rag.retriever import KnowledgeRetriever, load_knowledge_chunks
 from app.tools.knowledge import create_search_knowledge_tool
 from app.tools.knowledge_runtime import KnowledgeRetrieverProvider
 
@@ -404,4 +411,69 @@ async def test_active_snapshot_and_online_search_follow_publish_and_rollback(
     assert not any(
         "测试新增内容" in chunk.content for chunk in rollback_snapshot.chunks
     )
+
+
+async def test_retrieval_eval_uses_active_provider_and_matches_file_bm25_baseline(
+    database: Database,
+    tmp_path: Path,
+) -> None:
+    """完整 80 条检索集可在 active provider 上运行，且无 active 时回退文件基线。"""
+    manifest_path = _copy_knowledge(tmp_path)
+    store = PostgresKnowledgeStore(database)
+    importer = KnowledgeImporter(store)
+    cases = load_retrieval_cases(DEFAULT_CASES_PATH)
+    assert len(cases) == 80
+
+    file_report = await evaluate_retrieval(
+        cases,
+        KnowledgeRetriever(load_knowledge_chunks(DEFAULT_KNOWLEDGE_DIR)),
+        label="file-bm25",
+    )
+    settings = Settings(
+        database_url=TEST_DATABASE_URL,
+        embedding_api_key="",
+        embedding_model="BAAI/bge-m3",
+        knowledge_dir="knowledge",
+    )
+
+    fallback_provider = KnowledgeRetrieverProvider(
+        settings=settings,
+        active_source=store,
+        project_root=tmp_path,
+    )
+    fallback_report = await evaluate_retrieval(
+        cases,
+        await fallback_provider.get_retriever(),
+        label="fallback-bm25",
+    )
+    assert fallback_report.total == 80
+    assert fallback_report.answerable == 60
+    assert fallback_report.out_of_domain == 20
+    assert fallback_report.hit_at_k == file_report.hit_at_k
+    assert fallback_report.all_expected_hit_at_k == file_report.all_expected_hit_at_k
+    assert fallback_report.mrr == file_report.mrr
+    assert (
+        fallback_report.out_of_domain_accuracy
+        == file_report.out_of_domain_accuracy
+    )
+
+    first = await importer.import_manifest(manifest_path)
+    await store.publish_release(first.release_id)
+    active_provider = KnowledgeRetrieverProvider(
+        settings=settings,
+        active_source=store,
+        project_root=tmp_path / "no-local-knowledge",
+    )
+    active_report = await evaluate_retrieval(
+        cases,
+        await active_provider.get_retriever(),
+        label="active-bm25",
+    )
+    assert active_report.total == 80
+    assert active_report.answerable == 60
+    assert active_report.out_of_domain == 20
+    assert active_report.hit_at_k == file_report.hit_at_k
+    assert active_report.all_expected_hit_at_k == file_report.all_expected_hit_at_k
+    assert active_report.mrr == file_report.mrr
+    assert active_report.out_of_domain_accuracy == file_report.out_of_domain_accuracy
 

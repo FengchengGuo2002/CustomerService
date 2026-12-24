@@ -24,6 +24,7 @@ class EvalExpectation(BaseModel):
     required_events: list[str] = Field(default_factory=list)
     forbidden_events: list[str] = Field(default_factory=list)
     llm_calls: int | None = Field(default=None, ge=0)
+    require_citation: bool = False
 
 
 class EvalCase(BaseModel):
@@ -59,6 +60,7 @@ class CaseResult(BaseModel):
     llm_calls: int = 0
     tools: list[str] = Field(default_factory=list)
     events: list[str] = Field(default_factory=list)
+    retrieved_sources: list[str] = Field(default_factory=list)
 
 
 class DimensionStats(BaseModel):
